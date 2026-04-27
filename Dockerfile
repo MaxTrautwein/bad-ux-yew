@@ -1,23 +1,23 @@
-FROM lukemathwalker/cargo-chef:latest-rust-alpine AS chef
-WORKDIR /src
-RUN cargo install --locked trunk
+ARG BASE_IMAGE=imd0odo/rust-chef-trunk:tagname
 
-
-FROM chef AS planner
+# ── planner ───────────────────────────────────────────────────────────────────
+FROM ${BASE_IMAGE} AS planner
 COPY badux .
-# Create dependencies
-RUN cargo chef prepare --recipe-path /src/recipe.json
+RUN cargo chef prepare --recipe-path recipe.json
 
 
-FROM chef AS builder
-COPY --from=planner /src/recipe.json /src/recipe.json
-# Build dependencies
-RUN cargo chef cook --release --recipe-path /src/recipe.json
-# Build application
+# ── builder ───────────────────────────────────────────────────────────────────
+FROM ${BASE_IMAGE} AS builder
+COPY --from=planner /src/recipe.json recipe.json
+# Cook deps for the WASM target — without --target wasm32-unknown-unknown trunk
+# would recompile all dependencies from scratch regardless of cargo-chef.
+RUN --mount=type=cache,target=/sccache \
+    cargo chef cook --release --target wasm32-unknown-unknown --recipe-path recipe.json
 COPY badux .
-RUN rustup target add wasm32-unknown-unknown
-RUN trunk build --release
+RUN --mount=type=cache,target=/sccache \
+    trunk build --release
 
 
-FROM httpd:alpine
+# ── runtime ───────────────────────────────────────────────────────────────────
+FROM httpd:2.4-alpine
 COPY --from=builder /src/dist /usr/local/apache2/htdocs/
